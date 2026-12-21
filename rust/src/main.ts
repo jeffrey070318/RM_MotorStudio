@@ -177,6 +177,10 @@ function buildShellHtml(): string {
               <button class="pill-btn sm warning active" id="pill-tau">● 力矩/电流</button>
               <button class="pill-btn sm active" id="pill-target" title="显示目标参考虚线">--- 目标</button>
               <div class="top-spacer"></div>
+              <button class="pill-btn sm scope-win" data-span="2">2s</button>
+              <button class="pill-btn sm scope-win" data-span="5">5s</button>
+              <button class="pill-btn sm scope-win" data-span="10">10s</button>
+              <button class="pill-btn sm scope-win active" data-span="all">全部</button>
               <button class="icon-btn" id="btn-scope-pause" title="暂停 / 继续波形刷新">⏸</button>
               <button class="icon-btn" id="btn-scope-fit" title="自动适配视野（或双击画布复位）">⛶</button>
               <button class="icon-btn" id="btn-scope-csv" title="导出当前波形为 CSV 文件">⇩</button>
@@ -555,7 +559,7 @@ function buildShellHtml(): string {
   <!-- 可选本地安装与在线更新弹窗 -->
   <div class="modal-backdrop" id="modal-install">
     <div class="modal-panel" style="width:520px">
-      <strong style="font-size:16px">本地安装与在线更新 · v0.6.1</strong>
+      <strong style="font-size:16px">本地安装与在线更新 · v0.6.2</strong>
       <div id="install-status-box" style="padding:9px 12px;border-radius:10px;background:var(--well);border:1px solid var(--border);font-size:12px;line-height:1.65">
         正在读取本机安装状态...
       </div>
@@ -1097,7 +1101,19 @@ class StudioApp {
       $("btn-scope-pause").classList.toggle("active", this.scopePaused);
       $("btn-scope-pause").textContent = this.scopePaused ? "▶" : "⏸";
     });
-    $("btn-scope-fit").addEventListener("click", () => this.scope.resetAxes());
+    $("btn-scope-fit").addEventListener("click", () => {
+      document.querySelectorAll<HTMLButtonElement>(".scope-win").forEach((b) => {
+        b.classList.toggle("active", b.dataset.span === "all");
+      });
+      this.scope.resetAxes();
+    });
+    document.querySelectorAll<HTMLButtonElement>(".scope-win").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll<HTMLButtonElement>(".scope-win").forEach((b) => b.classList.toggle("active", b === btn));
+        const sp = btn.dataset.span;
+        this.scope.setTimeWindow(sp === "all" ? null : Number(sp));
+      });
+    });
     $("btn-scope-csv").addEventListener("click", () => {
       const name = this.selectedMotor()?.config.name ?? "motor";
       if (this.scope.exportCsv(name)) {

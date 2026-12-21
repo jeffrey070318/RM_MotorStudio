@@ -130,6 +130,7 @@ export function fitViewportToData(
   vp: ScopeViewport,
   ts: number[],
   visibleSeries: number[][],
+  smoothAlpha = 1.0,
 ): void {
   if (ts.length === 0) {
     return;
@@ -146,10 +147,13 @@ export function fitViewportToData(
   }
 
   if (vp.autoY) {
+    // 仅统计当前可见时间窗 [xMin, xMax] 内的数据极值，局部放大时 Y 轴自动聚焦
     let lo = Infinity;
     let hi = -Infinity;
     for (const arr of visibleSeries) {
-      for (let i = 0; i < arr.length; i += 1) {
+      const n = Math.min(arr.length, ts.length);
+      for (let i = 0; i < n; i += 1) {
+        if (ts[i] < vp.xMin || ts[i] > vp.xMax) continue;
         const v = arr[i];
         if (v < lo) lo = v;
         if (v > hi) hi = v;
@@ -160,9 +164,20 @@ export function fitViewportToData(
       vp.yMax = 1;
       return;
     }
-    const pad = Math.max((hi - lo) * 0.12, 0.5);
-    vp.yMin = lo - pad;
-    vp.yMax = hi + pad;
+    const pad = Math.max((hi - lo) * 0.14, 0.5);
+    const targetLo = lo - pad;
+    const targetHi = hi + pad;
+    const a = Math.max(0.05, Math.min(1.0, smoothAlpha));
+    if (a >= 0.999 || !Number.isFinite(vp.yMin) || !Number.isFinite(vp.yMax)) {
+      vp.yMin = targetLo;
+      vp.yMax = targetHi;
+    } else {
+      // 扩张时更快响应防止裁切峰值，收缩时平滑阻尼防抖动
+      const aLo = targetLo < vp.yMin ? Math.min(1, a * 2.2) : a;
+      const aHi = targetHi > vp.yMax ? Math.min(1, a * 2.2) : a;
+      vp.yMin += (targetLo - vp.yMin) * aLo;
+      vp.yMax += (targetHi - vp.yMax) * aHi;
+    }
   }
 }
 

@@ -72,7 +72,16 @@ export class MotorScope {
 
   public resetAxes(): void {
     applyDoubleClickReset(this.vp, "plot");
-    this.updateViewport();
+    this.updateViewport(1.0);
+    this.draw();
+  }
+
+  /** 设置滚动时间窗预设（传 null 恢复全历史自适应）。 */
+  public setTimeWindow(spanSec: number | null): void {
+    this.vp.followXSpan = spanSec;
+    this.vp.autoX = spanSec === null;
+    this.vp.autoY = true;
+    this.updateViewport(1.0);
     this.draw();
   }
 
@@ -81,7 +90,7 @@ export class MotorScope {
       return;
     }
     this.series = series;
-    this.updateViewport();
+    this.updateViewport(0.22);
     this.draw();
   }
 
@@ -141,14 +150,14 @@ export class MotorScope {
     return { pos, vel, tau: this.series.torque, target };
   }
 
-  private updateViewport(): void {
+  private updateViewport(smoothAlpha = 1.0): void {
     const { pos, vel, tau, target } = this.displayedSeries();
     const visible: number[][] = [];
     if (this.showPos) visible.push(pos);
     if (this.showVel) visible.push(vel);
     if (this.showTau) visible.push(tau);
     if (this.showTarget && this.series.target_mode !== "idle") visible.push(target);
-    fitViewportToData(this.vp, this.series.t, visible);
+    fitViewportToData(this.vp, this.series.t, visible, smoothAlpha);
   }
 
   private bindEvents(): void {
@@ -295,6 +304,20 @@ export class MotorScope {
       ctx.fillText(`${val.toFixed(1)}s`, x, pr.bottom + 7);
     }
 
+    // 0 基准参考线
+    if (this.vp.yMin < 0 && this.vp.yMax > 0) {
+      const zeroY = pr.bottom - ((0 - this.vp.yMin) / Math.max(this.vp.yMax - this.vp.yMin, 1e-9)) * ph;
+      ctx.save();
+      ctx.strokeStyle = axisColor;
+      ctx.globalAlpha = 0.35;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(pr.left, zeroY);
+      ctx.lineTo(pr.right, zeroY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 坐标轴边框
     ctx.strokeStyle = axisColor;
     ctx.globalAlpha = 0.45;
@@ -399,6 +422,19 @@ export class MotorScope {
         ctx.setLineDash([]);
         ctx.globalAlpha = 1;
 
+        // 在各可见通道交点绘制发光采样圆点
+        const drawDot = (val: number, color: string) => {
+          const sy = toY(val);
+          if (sy < pr.top || sy > pr.bottom) return;
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+        };
+        if (this.showPos) drawDot(pos[idx], cPos);
+        if (this.showVel) drawDot(vel[idx], cVel);
+        if (this.showTau) drawDot(tau[idx], cTau);
+
         const pUnit = this.useDegRpm ? "°" : "rad";
         const vUnit = this.useDegRpm ? "RPM" : "rad/s";
         const hasTgt = this.showTarget && this.series.target_mode !== "idle" && target.length === ts.length;
@@ -432,5 +468,29 @@ export class MotorScope {
     }
 
     ctx.restore();
+
+    // 坐标轴高亮读数徽章（参考 EmberProbe drawAxisBadge）
+    if (this.hoverX !== null && this.hoverY !== null) {
+      const hoverT = this.vp.xMin + ((this.hoverX - pr.left) / Math.max(1, pw)) * xSpan;
+      const hoverYVal = this.vp.yMax - ((this.hoverY - pr.top) / Math.max(1, ph)) * ySpan;
+      const drawAxisBadge = (text: string, x: number, y: number, w: number) => {
+        ctx.save();
+        ctx.fillStyle = "rgba(24, 36, 58, 0.95)";
+        ctx.strokeStyle = "#669DF6";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(x, y - 9, w, 18, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#E8EEF8";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, x + w / 2, y);
+        ctx.restore();
+      };
+      const bx = Math.max(pr.left, Math.min(pr.right - 56, this.hoverX - 28));
+      drawAxisBadge(`${hoverT.toFixed(2)}s`, bx, pr.bottom + 14, 56);
+      drawAxisBadge(hoverYVal.toFixed(Math.abs(hoverYVal) >= 100 ? 0 : 1), 2, this.hoverY, pr.left - 6);
+    }
   }
 }

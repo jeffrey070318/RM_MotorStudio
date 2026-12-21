@@ -1,6 +1,6 @@
 [package]
 name = "rm-motor-studio"
-version = "0.6.1"
+version = "0.6.2"
 description = "Just A Frame · RM 战队通用 USB-CAN 多电机调试上位机（Rust + Tauri v2）"
 edition = "2021"
 license = "MIT"
