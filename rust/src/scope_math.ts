@@ -165,3 +165,44 @@ export function fitViewportToData(
     vp.yMax = hi + pad;
   }
 }
+
+/** 二分查找最接近目标时间戳的采样点索引。 */
+export function findNearestTimeIndex(ts: number[], targetT: number): number {
+  const n = ts.length;
+  if (n === 0) return -1;
+  if (targetT <= ts[0]) return 0;
+  if (targetT >= ts[n - 1]) return n - 1;
+  let lo = 0;
+  let hi = n - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ts[mid] <= targetT) lo = mid;
+    else hi = mid;
+  }
+  return Math.abs(ts[lo] - targetT) <= Math.abs(ts[hi] - targetT) ? lo : hi;
+}
+
+/** 将示波器序列格式化为 UTF-8 CSV 文本（含目标参考列）。 */
+export function formatScopeCsv(
+  ts: number[],
+  posRad: number[],
+  velRadS: number[],
+  torqueNm: number[],
+  useDegRpm: boolean,
+  targetDisp?: number[],
+): string {
+  const radToDeg = 180 / Math.PI;
+  const radSToRpm = 60 / (2 * Math.PI);
+  const hasTarget = targetDisp && targetDisp.length === ts.length;
+  const header = useDegRpm
+    ? `time_s,pos_deg,vel_rpm,torque_nm${hasTarget ? ",target" : ""}`
+    : `time_s,pos_rad,vel_rad_s,torque_nm${hasTarget ? ",target" : ""}`;
+  const lines = [header];
+  for (let i = 0; i < ts.length; i += 1) {
+    const p = useDegRpm ? posRad[i] * radToDeg : posRad[i];
+    const v = useDegRpm ? velRadS[i] * radSToRpm : velRadS[i];
+    const tail = hasTarget ? `,${targetDisp[i].toFixed(4)}` : "";
+    lines.push(`${ts[i].toFixed(4)},${p.toFixed(4)},${v.toFixed(4)},${torqueNm[i].toFixed(4)}${tail}`);
+  }
+  return `${lines.join("\n")}\n`;
+}

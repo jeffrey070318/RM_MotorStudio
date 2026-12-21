@@ -3,6 +3,16 @@
 export type AdapterKind = "damiao_usb2can" | "slcan" | "gs_usb" | "simulator";
 export type MotorBrand = "DM" | "DJI" | "RobStride" | "CyberGear" | "LK" | "BM" | "HT04";
 export type ControlMode = "idle" | "position" | "velocity" | "torque" | "mit" | "pvt";
+export type WaveShape = "sine" | "square" | "triangle";
+
+export interface WaveGenConfig {
+  enabled: boolean;
+  shape: WaveShape;
+  mode: ControlMode;
+  amplitude: number;
+  offset: number;
+  freq_hz: number;
+}
 
 export interface SerialPortInfo {
   device: string;
@@ -106,6 +116,7 @@ export interface MotorSummary {
   state: MotorState;
   command: ControlCommand;
   streaming: boolean;
+  wave_gen: WaveGenConfig;
   params: Record<number, number>;
 }
 
@@ -114,6 +125,8 @@ export interface ScopeSeries {
   pos: number[];
   vel: number[];
   torque: number[];
+  target: number[];
+  target_mode: ControlMode;
 }
 
 export interface CanFrame {
@@ -147,4 +160,23 @@ export interface ParamWriteEntry {
   address: number;
   value: number;
   value_type: string;
+}
+
+export interface InstallStatus {
+  version: string;
+  platform: string;
+  current_exe: string;
+  install_path: string;
+  is_installed_copy: boolean;
+  local_install_exists: boolean;
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_url: string;
+  notes: string;
+  asset_name: string | null;
+  download_url: string | null;
 }

@@ -4,7 +4,9 @@ import {
   applyDoubleClickReset,
   applyWheelZoom,
   createDefaultViewport,
+  findNearestTimeIndex,
   fitViewportToData,
+  formatScopeCsv,
   hitTestZone,
   type PlotRect,
   type ScopeViewport,
@@ -25,7 +27,8 @@ export class MotorScope {
   private showPos = true;
   private showVel = true;
   private showTau = true;
-  private series: ScopeSeries = { t: [], pos: [], vel: [], torque: [] };
+  private showTarget = true;
+  private series: ScopeSeries = { t: [], pos: [], vel: [], torque: [], target: [], target_mode: "idle" };
   private dragging = false;
   private dragStartX = 0;
   private dragStartY = 0;
@@ -33,6 +36,8 @@ export class MotorScope {
   private dragXMax = 0;
   private dragYMin = 0;
   private dragYMax = 0;
+  private hoverX: number | null = null;
+  private hoverY: number | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -57,10 +62,11 @@ export class MotorScope {
     this.paused = paused;
   }
 
-  public setChannelVisible(channel: "pos" | "vel" | "tau", visible: boolean): void {
+  public setChannelVisible(channel: "pos" | "vel" | "tau" | "target", visible: boolean): void {
     if (channel === "pos") this.showPos = visible;
     if (channel === "vel") this.showVel = visible;
     if (channel === "tau") this.showTau = visible;
+    if (channel === "target") this.showTarget = visible;
     this.draw();
   }
 
@@ -77,6 +83,28 @@ export class MotorScope {
     this.series = series;
     this.updateViewport();
     this.draw();
+  }
+
+  public exportCsv(motorName: string): boolean {
+    if (this.series.t.length === 0) return false;
+    const { target } = this.displayedSeries();
+    const csv = formatScopeCsv(
+      this.series.t,
+      this.series.pos,
+      this.series.vel,
+      this.series.torque,
+      this.useDegRpm,
+      target.length === this.series.t.length ? target : undefined,
+    );
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeName = motorName.replaceAll(/[^a-zA-Z0-9_\u4e00-\u9fa5-]+/g, "_");
+    a.href = url;
+    a.download = `${safeName || "motor"}_scope.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    return true;
   }
 
   private plotRect(): PlotRect {
@@ -100,18 +128,26 @@ export class MotorScope {
     this.draw();
   }
 
-  private displayedSeries(): { pos: number[]; vel: number[]; tau: number[] } {
+  private displayedSeries(): { pos: number[]; vel: number[]; tau: number[]; target: number[] } {
     const pos = this.useDegRpm ? this.series.pos.map((v) => v * RAD_TO_DEG) : this.series.pos;
     const vel = this.useDegRpm ? this.series.vel.map((v) => v * RAD_S_TO_RPM) : this.series.vel;
-    return { pos, vel, tau: this.series.torque };
+    const mode = this.series.target_mode;
+    const target = this.series.target.map((v) => {
+      if (!this.useDegRpm) return v;
+      if (mode === "velocity") return v * RAD_S_TO_RPM;
+      if (mode === "torque") return v;
+      return v * RAD_TO_DEG;
+    });
+    return { pos, vel, tau: this.series.torque, target };
   }
 
   private updateViewport(): void {
-    const { pos, vel, tau } = this.displayedSeries();
+    const { pos, vel, tau, target } = this.displayedSeries();
     const visible: number[][] = [];
     if (this.showPos) visible.push(pos);
     if (this.showVel) visible.push(vel);
     if (this.showTau) visible.push(tau);
+    if (this.showTarget && this.series.target_mode !== "idle") visible.push(target);
     fitViewportToData(this.vp, this.series.t, visible);
   }
 
@@ -176,6 +212,29 @@ export class MotorScope {
       this.vp.autoY = false;
       this.vp.followXSpan = null;
       this.draw();
+    });
+
+    this.canvas.addEventListener("mousemove", (ev) => {
+      if (this.dragging) return;
+      const box = this.canvas.getBoundingClientRect();
+      const x = ev.clientX - box.left;
+      const y = ev.clientY - box.top;
+      if (hitTestZone(x, y, this.plotRect()) === "plot") {
+        this.hoverX = x;
+        this.hoverY = y;
+      } else {
+        this.hoverX = null;
+        this.hoverY = null;
+      }
+      this.draw();
+    });
+
+    this.canvas.addEventListener("mouseleave", () => {
+      if (this.hoverX !== null || this.hoverY !== null) {
+        this.hoverX = null;
+        this.hoverY = null;
+        this.draw();
+      }
     });
 
     window.addEventListener("mouseup", () => {
@@ -256,7 +315,7 @@ export class MotorScope {
       return;
     }
 
-    const { pos, vel, tau } = this.displayedSeries();
+    const { pos, vel, tau, target } = this.displayedSeries();
     const xSpan = Math.max(this.vp.xMax - this.vp.xMin, 1e-9);
     const ySpan = Math.max(this.vp.yMax - this.vp.yMin, 1e-9);
     const toX = (t: number) => pr.left + ((t - this.vp.xMin) / xSpan) * pw;
@@ -301,6 +360,76 @@ export class MotorScope {
     if (this.showPos) drawCurve(pos, cPos, 0.08);
     if (this.showVel) drawCurve(vel, cVel, 0.06);
     if (this.showTau) drawCurve(tau, cTau, 0);
+
+    if (this.showTarget && this.series.target_mode !== "idle" && target.length === ts.length) {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < ts.length; i += 1) {
+        const x = toX(ts[i]);
+        const y = toY(target[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = "#E2E8F0";
+      ctx.globalAlpha = 0.78;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // 悬停十字准星与精确数值浮窗
+    if (this.hoverX !== null && this.hoverY !== null) {
+      const targetT = this.vp.xMin + ((this.hoverX - pr.left) / Math.max(1, pw)) * xSpan;
+      const idx = findNearestTimeIndex(ts, targetT);
+      if (idx >= 0) {
+        const sx = toX(ts[idx]);
+        ctx.save();
+        ctx.strokeStyle = axisColor;
+        ctx.globalAlpha = 0.55;
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(sx, pr.top);
+        ctx.lineTo(sx, pr.bottom);
+        ctx.moveTo(pr.left, this.hoverY);
+        ctx.lineTo(pr.right, this.hoverY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+
+        const pUnit = this.useDegRpm ? "°" : "rad";
+        const vUnit = this.useDegRpm ? "RPM" : "rad/s";
+        const hasTgt = this.showTarget && this.series.target_mode !== "idle" && target.length === ts.length;
+        const lines = [
+          `t = ${ts[idx].toFixed(3)} s`,
+          ...(this.showPos ? [`位置: ${pos[idx].toFixed(2)} ${pUnit}`] : []),
+          ...(this.showVel ? [`速度: ${vel[idx].toFixed(2)} ${vUnit}`] : []),
+          ...(this.showTau ? [`力矩: ${tau[idx].toFixed(2)} N·m`] : []),
+          ...(hasTgt ? [`目标: ${target[idx].toFixed(2)}`] : []),
+        ];
+        const boxW = 148;
+        const boxH = 14 + lines.length * 16;
+        const bx = sx + 12 + boxW > pr.right ? sx - boxW - 12 : sx + 12;
+        const by = Math.max(pr.top + 6, Math.min(pr.bottom - boxH - 6, this.hoverY - boxH / 2));
+        ctx.fillStyle = "rgba(12, 16, 26, 0.88)";
+        ctx.strokeStyle = "rgba(102, 157, 246, 0.45)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, boxW, boxH, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#E8EEF8";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        lines.forEach((line, li) => {
+          ctx.fillText(line, bx + 9, by + 7 + li * 16);
+        });
+        ctx.restore();
+      }
+    }
 
     ctx.restore();
   }

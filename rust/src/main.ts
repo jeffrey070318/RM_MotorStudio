@@ -6,13 +6,16 @@ import type {
   AdapterKind,
   BootstrapData,
   ControlCommand,
+  ControlMode,
   MotorBrand,
+  MotorConfig,
   MotorPreset,
   MotorSummary,
   ParamSpec,
   ParamWriteEntry,
   SerialPortInfo,
   UiSnapshot,
+  WaveShape,
 } from "./types";
 
 const RAD_TO_DEG = 180 / Math.PI;
@@ -31,7 +34,7 @@ const BRAND_COLORS: Record<MotorBrand, [string, string, string, string]> = {
 };
 
 type PageId = "debug" | "fleet" | "params" | "can" | "guide";
-type ModeTab = "pos" | "vel" | "torque" | "mit";
+type ModeTab = "pos" | "vel" | "torque" | "mit" | "wave";
 
 function $(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -82,6 +85,7 @@ function buildShellHtml(): string {
     <button class="nav-btn" data-page="can"><span class="nav-icon">⌘</span><span class="nav-label">CAN 分析</span></button>
     <div class="nav-spacer"></div>
     <button class="nav-btn" data-page="guide"><span class="nav-icon">?</span><span class="nav-label">新手指南</span></button>
+    <button class="nav-btn" id="btn-open-install"><span class="nav-icon">⇩</span><span class="nav-label">安装 / 更新</span></button>
     <button class="nav-btn" id="btn-toggle-theme"><span class="nav-icon">◐</span><span class="nav-label">深空 / 冷晶</span></button>
   </aside>
 
@@ -171,9 +175,11 @@ function buildShellHtml(): string {
               <button class="pill-btn sm primary active" id="pill-pos">● 位置</button>
               <button class="pill-btn sm success active" id="pill-vel">● 速度</button>
               <button class="pill-btn sm warning active" id="pill-tau">● 力矩/电流</button>
+              <button class="pill-btn sm active" id="pill-target" title="显示目标参考虚线">--- 目标</button>
               <div class="top-spacer"></div>
               <button class="icon-btn" id="btn-scope-pause" title="暂停 / 继续波形刷新">⏸</button>
               <button class="icon-btn" id="btn-scope-fit" title="自动适配视野（或双击画布复位）">⛶</button>
+              <button class="icon-btn" id="btn-scope-csv" title="导出当前波形为 CSV 文件">⇩</button>
               <button class="icon-btn" id="btn-scope-clear" title="清空当前波形历史">⌫</button>
             </div>
             <div class="scope-canvas-wrap"><canvas id="scope-canvas"></canvas></div>
@@ -200,6 +206,7 @@ function buildShellHtml(): string {
                 <button class="seg-btn" data-mode="vel">速度控制</button>
                 <button class="seg-btn" data-mode="torque">力矩 / 电流</button>
                 <button class="seg-btn" data-mode="mit">MIT / PVT 高级</button>
+                <button class="seg-btn" data-mode="wave">信号发生器</button>
               </div>
             </div>
 
@@ -259,6 +266,31 @@ function buildShellHtml(): string {
                 <button class="pill-btn sm mit-preset" data-kp="20" data-kd="1.5">常规调试 20/1.5</button>
                 <button class="pill-btn sm mit-preset" data-kp="60" data-kd="2.5">高刚度 60/2.5</button>
                 <button class="pill-btn sm mit-preset" data-kp="0" data-kd="1.5">纯阻尼 0/1.5</button>
+              </div>
+            </div>
+
+            <div class="mode-pane" id="pane-wave">
+              <div class="ctrl-row">
+                <span class="muted-cap">波形</span>
+                <select id="wave-shape">
+                  <option value="sine">正弦波 Sine</option>
+                  <option value="square">方波阶跃 Square</option>
+                  <option value="triangle">三角波 Triangle</option>
+                </select>
+                <span class="muted-cap">通道</span>
+                <select id="wave-mode">
+                  <option value="position">位置跟踪</option>
+                  <option value="velocity">速度跟踪</option>
+                  <option value="torque">力矩激励</option>
+                </select>
+                <span class="muted-cap">幅值</span>
+                <input type="number" id="wave-amp" value="45" step="5" style="width:78px" class="mono"/>
+                <span class="muted-cap">偏置</span>
+                <input type="number" id="wave-off" value="0" step="5" style="width:74px" class="mono"/>
+                <span class="muted-cap">频率</span>
+                <input type="number" id="wave-freq" value="0.5" min="0.05" max="10" step="0.1" style="width:72px" class="mono"/>
+                <span class="muted-cap">Hz</span>
+                <button class="pill-btn sm primary" id="btn-wave-toggle">▶ 启动波形</button>
               </div>
             </div>
 
@@ -327,8 +359,14 @@ function buildShellHtml(): string {
             <div class="card-head">
               <strong style="font-size:15px">CAN 实时报文分析仪</strong>
               <div class="ctrl-row">
-                <input type="text" id="can-filter" placeholder="按 ID 过滤，如 0x201" style="width:180px" class="mono"/>
+                <input type="text" id="can-filter" placeholder="按 ID 过滤，如 0x201" style="width:168px" class="mono"/>
+                <select id="can-dir-filter" style="width:86px">
+                  <option value="ALL">全部方向</option>
+                  <option value="TX">仅 TX</option>
+                  <option value="RX">仅 RX</option>
+                </select>
                 <button class="pill-btn sm" id="btn-can-pause">⏸ 暂停滚动</button>
+                <button class="pill-btn sm" id="btn-can-csv" title="导出当前 CAN 抓包为 CSV">⇩ CSV</button>
                 <button class="pill-btn sm muted" id="btn-can-clear">⌫ 清空</button>
               </div>
             </div>
@@ -347,8 +385,16 @@ function buildShellHtml(): string {
             <input type="text" id="raw-tx-id" value="0x01" style="width:96px" class="mono"/>
             <label class="switch-label"><input type="checkbox" id="raw-tx-ext"/>扩展帧</label>
             <span class="muted-cap">数据</span>
-            <input type="text" id="raw-tx-data" value="FF FF FF FF FF FF FF FD" style="flex:1;min-width:200px" class="mono"/>
+            <input type="text" id="raw-tx-data" value="FF FF FF FF FF FF FF FD" style="flex:1;min-width:180px" class="mono"/>
             <button class="pill-btn primary" id="btn-raw-send">➤ 发送</button>
+          </div>
+          <div class="prism-card quick-card" style="padding:7px 14px">
+            <span class="muted-cap">快捷模板</span>
+            <button class="pill-btn sm can-tpl" data-id="0x01" data-ext="0" data-hex="FF FF FF FF FF FF FF FC">达妙使能</button>
+            <button class="pill-btn sm can-tpl" data-id="0x01" data-ext="0" data-hex="FF FF FF FF FF FF FF FD">达妙失能</button>
+            <button class="pill-btn sm can-tpl" data-id="0x01" data-ext="0" data-hex="FF FF FF FF FF FF FF FE">达妙标零</button>
+            <button class="pill-btn sm can-tpl" data-id="0x0000FD7F" data-ext="1" data-hex="00 00 00 00 00 00 00 00">灵足 GET_ID</button>
+            <button class="pill-btn sm can-tpl" data-id="0x200" data-ext="0" data-hex="00 00 00 00 00 00 00 00">大疆零电流</button>
           </div>
         </section>
 
@@ -433,6 +479,11 @@ function buildShellHtml(): string {
             <button class="pill-btn sm muted" id="btn-remove-motor" style="flex:1">移除选中</button>
             <button class="pill-btn sm muted" id="btn-all-off" style="flex:1">全部失能</button>
           </div>
+          <div class="field-row">
+            <button class="pill-btn sm" id="btn-export-rig" style="flex:1" title="导出当前整车电机列表为 JSON">⇩ 导出台架</button>
+            <button class="pill-btn sm" id="btn-import-rig" style="flex:1" title="从 JSON 文件一键恢复电机列表">⇧ 导入台架</button>
+            <input type="file" id="rig-file-input" accept=".json" style="display:none"/>
+          </div>
         </div>
       </aside>
     </div>
@@ -501,6 +552,34 @@ function buildShellHtml(): string {
     </div>
   </div>
 
+  <!-- 可选本地安装与在线更新弹窗 -->
+  <div class="modal-backdrop" id="modal-install">
+    <div class="modal-panel" style="width:520px">
+      <strong style="font-size:16px">本地安装与在线更新 · v0.6.1</strong>
+      <div id="install-status-box" style="padding:9px 12px;border-radius:10px;background:var(--well);border:1px solid var(--border);font-size:12px;line-height:1.65">
+        正在读取本机安装状态...
+      </div>
+      <div class="ctrl-row">
+        <label class="switch-label"><input type="checkbox" id="install-desktop-chk" checked/>创建桌面快捷方式 / Desktop Entry</label>
+      </div>
+      <div class="ctrl-row">
+        <button class="pill-btn primary" id="btn-do-install">⬇ 安装到本地（保留便携版）</button>
+        <button class="pill-btn muted" id="btn-do-uninstall">✕ 卸载本地安装</button>
+      </div>
+      <div class="divider"></div>
+      <div class="ctrl-row">
+        <strong style="font-size:13.5px">GitHub Release 在线更新</strong>
+        <div class="top-spacer"></div>
+        <button class="pill-btn sm" id="btn-check-update">↻ 检查更新</button>
+      </div>
+      <div id="update-info-box" class="muted-cap" style="line-height:1.6">点击【检查更新】从 GitHub 获取最新 Windows / Linux 版本。</div>
+      <div class="modal-actions">
+        <button class="pill-btn primary" id="btn-apply-update" style="display:none">⚡ 立即下载并更新重启</button>
+        <button class="pill-btn muted" id="install-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast-stack" id="toast-stack"></div>
   `;
 }
@@ -516,10 +595,13 @@ class StudioApp {
   private canPaused = false;
   private scopePaused = false;
   private lastParamUid: string | null = null;
+  private lastConnected = false;
+  private renderedMotorKey = "";
   private idleRotorDeg = 24;
   private uiTick = 0;
   private syncingSlider = false;
   private polling = false;
+  private pendingUpdateUrl: string | null = null;
   private readonly backdrop: AmbientBackdrop;
   private readonly scope: MotorScope;
 
@@ -528,7 +610,48 @@ class StudioApp {
     this.backdrop = new AmbientBackdrop($("ambient-backdrop") as HTMLCanvasElement);
     this.scope = new MotorScope($("scope-canvas") as HTMLCanvasElement);
     this.bindUi();
+    this.initSpringSegments();
+    this.initPrismCardGlow();
     void this.init();
+  }
+
+  /** 为所有分段条注入 GPU 弹簧滑块，切换时呈现平滑物理过冲。 */
+  private initSpringSegments(): void {
+    const syncBar = (bar: HTMLElement) => {
+      let thumb = bar.querySelector<HTMLElement>(":scope > .seg-thumb");
+      if (!thumb) {
+        thumb = document.createElement("div");
+        thumb.className = "seg-thumb";
+        bar.prepend(thumb);
+      }
+      const active = bar.querySelector<HTMLElement>(".seg-btn.active");
+      if (!active) return;
+      thumb.style.width = `${active.offsetWidth}px`;
+      thumb.style.transform = `translateX(${active.offsetLeft}px)`;
+    };
+
+    const bars = Array.from(document.querySelectorAll<HTMLElement>(".segment-bar"));
+    const syncAll = () => bars.forEach(syncBar);
+    requestAnimationFrame(syncAll);
+    window.addEventListener("resize", syncAll);
+    for (const bar of bars) {
+      bar.addEventListener("click", () => requestAnimationFrame(() => syncBar(bar)));
+    }
+  }
+
+  /** 单次事件委托驱动棱镜卡片鼠标跟随高光。 */
+  private initPrismCardGlow(): void {
+    document.addEventListener(
+      "mousemove",
+      (ev) => {
+        const card = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".prism-card");
+        if (!card) return;
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty("--mx", `${ev.clientX - rect.left}px`);
+        card.style.setProperty("--my", `${ev.clientY - rect.top}px`);
+      },
+      { passive: true },
+    );
   }
 
   private async init(): Promise<void> {
@@ -664,6 +787,78 @@ class StudioApp {
       this.toast("主题已切换", `当前外观：${this.dark ? "Obsidian 深空黑曜" : "Soft Slate 柔雾冷灰"}`);
     });
 
+    // 本地安装与在线更新弹窗
+    const refreshInstallStatus = async () => {
+      try {
+        const st = await api.getInstallStatus();
+        const modeTxt = st.is_installed_copy ? "当前运行：已本地安装版" : "当前运行：绿色便携版（与本地安装并存）";
+        const existTxt = st.local_install_exists ? "已存在本地安装副本" : "尚未本地安装";
+        $("install-status-box").innerHTML =
+          `<b>${modeTxt}</b>（平台：${escapeHtml(st.platform)} · v${escapeHtml(st.version)}）<br/>` +
+          `<span class="muted-cap">当前路径：</span><span class="mono">${escapeHtml(st.current_exe)}</span><br/>` +
+          `<span class="muted-cap">安装目录：</span><span class="mono">${escapeHtml(st.install_path)}</span>（${existTxt}）`;
+        ($("btn-do-uninstall") as HTMLButtonElement).disabled = !st.local_install_exists || st.is_installed_copy;
+      } catch (err) {
+        $("install-status-box").textContent = `读取状态失败：${String(err)}`;
+      }
+    };
+    $("btn-open-install").addEventListener("click", () => {
+      $("modal-install").classList.add("open");
+      void refreshInstallStatus();
+    });
+    $("install-close").addEventListener("click", () => $("modal-install").classList.remove("open"));
+    $("btn-do-install").addEventListener("click", async () => {
+      try {
+        const desk = ($("install-desktop-chk") as HTMLInputElement).checked;
+        const msg = await api.installLocally(desk);
+        this.toast("本地安装完成", msg, "success");
+        await refreshInstallStatus();
+      } catch (err) {
+        this.toast("安装失败", String(err), "error");
+      }
+    });
+    $("btn-do-uninstall").addEventListener("click", async () => {
+      try {
+        const msg = await api.uninstallLocally();
+        this.toast("卸载完成", msg, "info");
+        await refreshInstallStatus();
+      } catch (err) {
+        this.toast("卸载失败", String(err), "warning");
+      }
+    });
+    $("btn-check-update").addEventListener("click", async () => {
+      $("update-info-box").textContent = "正在连接 GitHub Releases 检查最新版本...";
+      $("btn-apply-update").style.display = "none";
+      this.pendingUpdateUrl = null;
+      try {
+        const res = await api.checkForUpdates();
+        if (res.has_update && res.download_url) {
+          this.pendingUpdateUrl = res.download_url;
+          $("update-info-box").innerHTML =
+            `<b style="color:var(--success)">发现新版本 v${escapeHtml(res.latest_version)}</b>（当前 v${escapeHtml(res.current_version)}）<br/>` +
+            `匹配资产：<span class="mono">${escapeHtml(res.asset_name ?? "")}</span>`;
+          $("btn-apply-update").style.display = "inline-flex";
+        } else if (res.has_update) {
+          $("update-info-box").innerHTML = `发现新版本 <b>v${escapeHtml(res.latest_version)}</b>，但暂未匹配到当前平台的直链资产。`;
+        } else {
+          $("update-info-box").innerHTML = `当前已是最新版本 <b>v${escapeHtml(res.current_version)}</b>（远端最新 v${escapeHtml(res.latest_version)}）。`;
+        }
+      } catch (err) {
+        $("update-info-box").textContent = String(err);
+      }
+    });
+    $("btn-apply-update").addEventListener("click", async () => {
+      if (!this.pendingUpdateUrl) return;
+      $("btn-apply-update").textContent = "正在下载更新...";
+      try {
+        const msg = await api.downloadAndApplyUpdate(this.pendingUpdateUrl);
+        this.toast("更新完成", msg, "success");
+      } catch (err) {
+        $("btn-apply-update").textContent = "⚡ 立即下载并更新重启";
+        this.toast("更新失败", String(err), "error");
+      }
+    });
+
     // 顶栏单位、光效、安全滑块、急停与侧栏折叠
     document.querySelectorAll<HTMLButtonElement>("#unit-segment .seg-btn").forEach((b) => {
       b.addEventListener("click", () => {
@@ -715,11 +910,34 @@ class StudioApp {
     $("btn-disable-all").addEventListener("click", () => void triggerEstop());
 
     window.addEventListener("keydown", (e) => {
-      if (e.code !== "Space") return;
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      e.preventDefault();
-      void triggerEstop();
+      const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      if (e.code === "Space" && !typing) {
+        e.preventDefault();
+        void triggerEstop();
+        return;
+      }
+      if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+        const pageMap: Record<string, PageId> = {
+          Digit1: "debug",
+          Digit2: "fleet",
+          Digit3: "params",
+          Digit4: "can",
+          Digit5: "guide",
+        };
+        if (pageMap[e.code]) {
+          e.preventDefault();
+          this.switchPage(pageMap[e.code]);
+          return;
+        }
+      }
+      if (!typing && !e.ctrlKey && !e.altKey && this.activePage === "debug") {
+        if (e.code === "KeyP") {
+          $("btn-scope-pause").click();
+        } else if (e.code === "KeyF") {
+          this.scope.resetAxes();
+        }
+      }
     });
 
     $("btn-toggle-side").addEventListener("click", () => {
@@ -827,8 +1045,42 @@ class StudioApp {
       this.toast("已移除电机", m.config.name);
     });
 
+    // 台架配置 JSON 导出 / 导入
+    $("btn-export-rig").addEventListener("click", async () => {
+      const configs = await api.exportMotorsConfig();
+      if (configs.length === 0) {
+        this.toast("暂无电机", "请先添加或扫描电机后再导出台架配置", "warning");
+        return;
+      }
+      const blob = new Blob([JSON.stringify(configs, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "rm_motor_rig.json";
+      a.click();
+      URL.revokeObjectURL(url);
+      this.toast("台架已导出", `已保存 ${configs.length} 台电机配置至 rm_motor_rig.json`, "success");
+    });
+    $("btn-import-rig").addEventListener("click", () => {
+      ($("rig-file-input") as HTMLInputElement).click();
+    });
+    $("rig-file-input").addEventListener("change", async () => {
+      const input = $("rig-file-input") as HTMLInputElement;
+      const file = input.files?.[0];
+      input.value = "";
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text()) as MotorConfig[];
+        if (!Array.isArray(parsed)) throw new Error("JSON 根节点必须是电机配置数组");
+        const count = await api.importMotorsConfig(parsed);
+        this.toast("台架已导入", `成功载入 ${count} 台电机配置`, "success");
+      } catch (err) {
+        this.toast("导入失败", String(err), "error");
+      }
+    });
+
     // 示波器工具条
-    const bindScopePill = (id: string, ch: "pos" | "vel" | "tau") => {
+    const bindScopePill = (id: string, ch: "pos" | "vel" | "tau" | "target") => {
       const el = $(id);
       el.addEventListener("click", () => {
         const on = el.classList.toggle("active");
@@ -838,6 +1090,7 @@ class StudioApp {
     bindScopePill("pill-pos", "pos");
     bindScopePill("pill-vel", "vel");
     bindScopePill("pill-tau", "tau");
+    bindScopePill("pill-target", "target");
     $("btn-scope-pause").addEventListener("click", () => {
       this.scopePaused = !this.scopePaused;
       this.scope.setPaused(this.scopePaused);
@@ -845,6 +1098,14 @@ class StudioApp {
       $("btn-scope-pause").textContent = this.scopePaused ? "▶" : "⏸";
     });
     $("btn-scope-fit").addEventListener("click", () => this.scope.resetAxes());
+    $("btn-scope-csv").addEventListener("click", () => {
+      const name = this.selectedMotor()?.config.name ?? "motor";
+      if (this.scope.exportCsv(name)) {
+        this.toast("导出成功", `已导出 ${name} 波形 CSV`, "success");
+      } else {
+        this.toast("暂无数据", "当前示波器还没有可导出的波形采样", "warning");
+      }
+    });
     $("btn-scope-clear").addEventListener("click", () => void api.clearHistory(this.selectedUid));
 
     // 单机快捷控制与标零向导
@@ -959,6 +1220,35 @@ class StudioApp {
       });
     });
 
+    // 信号发生器启停
+    $("btn-wave-toggle").addEventListener("click", async () => {
+      const m = this.requireSelected();
+      if (!m) return;
+      const nextOn = !m.wave_gen.enabled;
+      const mode = ($("wave-mode") as HTMLSelectElement).value as ControlMode;
+      const rawAmp = Number(($("wave-amp") as HTMLInputElement).value);
+      const rawOff = Number(($("wave-off") as HTMLInputElement).value);
+      const toSi = (v: number) => {
+        if (!this.useDegRpm) return v;
+        if (mode === "position") return v * DEG_TO_RAD;
+        if (mode === "velocity") return v * RPM_TO_RAD_S;
+        return v;
+      };
+      await api.setWaveGen(m.config.uid, {
+        enabled: nextOn,
+        shape: ($("wave-shape") as HTMLSelectElement).value as WaveShape,
+        mode,
+        amplitude: toSi(rawAmp),
+        offset: toSi(rawOff),
+        freq_hz: Number(($("wave-freq") as HTMLInputElement).value),
+      });
+      this.toast(
+        nextOn ? "信号发生器已启动" : "信号发生器已停止",
+        `${m.config.name} · ${mode} ${($("wave-shape") as HTMLSelectElement).value}`,
+        nextOn ? "success" : "info",
+      );
+    });
+
     $("rate-spin").addEventListener("change", () => {
       void api.setTxRateHz(Number(($("rate-spin") as HTMLInputElement).value));
     });
@@ -1046,7 +1336,37 @@ class StudioApp {
       $("btn-can-pause").textContent = this.canPaused ? "▶ 继续滚动" : "⏸ 暂停滚动";
     });
     $("btn-can-clear").addEventListener("click", () => void api.clearFrameLog());
-    $("btn-raw-send").addEventListener("click", async () => {
+    $("btn-can-csv").addEventListener("click", () => {
+      const frames = this.snapshot?.can_frames ?? [];
+      if (frames.length === 0) {
+        this.toast("暂无报文", "当前 CAN 缓冲区为空", "warning");
+        return;
+      }
+      const lines = ["timestamp,direction,can_id,type,data_hex,note"];
+      for (const f of frames) {
+        const idStr = f.is_ext
+          ? `0x${f.can_id.toString(16).toUpperCase().padStart(8, "0")}`
+          : `0x${f.can_id.toString(16).toUpperCase().padStart(3, "0")}`;
+        const hex = f.data.map((b) => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
+        lines.push(`${f.timestamp.toFixed(4)},${f.direction},${idStr},${f.is_ext ? "EXT" : "STD"},"${hex}","${f.note.replaceAll('"', '""')}"`);
+      }
+      const blob = new Blob([`${lines.join("\n")}\n`], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "can_log.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+      this.toast("导出成功", `已导出 ${frames.length} 帧 CAN 报文至 can_log.csv`, "success");
+    });
+    document.querySelectorAll<HTMLButtonElement>(".can-tpl").forEach((b) => {
+      b.addEventListener("click", () => {
+        ($("raw-tx-id") as HTMLInputElement).value = b.dataset.id ?? "0x01";
+        ($("raw-tx-ext") as HTMLInputElement).checked = b.dataset.ext === "1";
+        ($("raw-tx-data") as HTMLInputElement).value = b.dataset.hex ?? "";
+      });
+    });
+    const sendRawFromInputs = async () => {
       const idText = ($("raw-tx-id") as HTMLInputElement).value.trim();
       const hexText = ($("raw-tx-data") as HTMLInputElement).value.trim().replaceAll(/\s+/g, "");
       const isExt = ($("raw-tx-ext") as HTMLInputElement).checked;
@@ -1069,7 +1389,16 @@ class StudioApp {
       } catch (err) {
         this.toast("发送失败", String(err), "warning");
       }
-    });
+    };
+    $("btn-raw-send").addEventListener("click", () => void sendRawFromInputs());
+    for (const id of ["raw-tx-id", "raw-tx-data"]) {
+      $(id).addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void sendRawFromInputs();
+        }
+      });
+    }
   }
 
   private quickMoveDeg(deg: number): void {
@@ -1154,6 +1483,16 @@ class StudioApp {
 
   private renderSnapshot(snap: UiSnapshot): void {
     this.uiTick += 1;
+    // 检测硬件热拔出或意外掉线，自动同步顶栏与连接按钮状态
+    if (this.lastConnected && !snap.connected) {
+      $("btn-connect").textContent = "▶ 连接设备";
+      $("btn-connect").className = "pill-btn primary";
+      $("conn-badge").textContent = "未连接";
+      $("conn-dot").className = "pulse-dot";
+      $("status-lbl").textContent = "设备连接已断开，请检查 USB-CAN 接线后重新连接。";
+    }
+    this.lastConnected = snap.connected;
+
     const sel = this.selectedMotor();
 
     // 实时转子微标 + 示波器（30Hz）
@@ -1200,6 +1539,9 @@ class StudioApp {
         this.rebuildParamTable(false);
         this.syncParamValues(sel);
       }
+      const waveBtn = $("btn-wave-toggle");
+      waveBtn.textContent = sel.wave_gen.enabled ? "⏹ 停止波形" : "▶ 启动波形";
+      waveBtn.className = sel.wave_gen.enabled ? "pill-btn sm danger" : "pill-btn sm primary";
     }
 
     // 表格页按 15Hz 节流渲染
@@ -1216,42 +1558,68 @@ class StudioApp {
     $("motor-count").textContent = `${motors.length} 台`;
     const host = $("motor-list");
     if (motors.length === 0) {
-      host.innerHTML = `<div class="muted-cap" style="text-align:center;padding:24px 8px">暂无电机<br/>连接后点击【一键扫描】或【添加】</div>`;
+      if (this.renderedMotorKey !== "__empty__") {
+        this.renderedMotorKey = "__empty__";
+        host.innerHTML = `<div class="muted-cap" style="text-align:center;padding:24px 8px">暂无电机<br/>连接后点击【一键扫描】或【添加】</div>`;
+      }
       return;
     }
-    host.innerHTML = motors
-      .map((m) => {
-        const st = m.state;
-        const stripe = st.has_fault ? "#E5534B" : st.enabled ? "#4CC39A" : st.online ? "#669DF6" : "#64748B";
-        const dotCls = st.has_fault ? "fault" : st.enabled ? "active" : st.online ? "online" : "";
-        const idTxt = ["DJI", "LK", "BM"].includes(m.config.brand)
-          ? `#${m.config.tx_id}`
-          : `0x${m.config.tx_id.toString(16).toUpperCase()}`;
-        const posTxt = this.useDegRpm
-          ? `${st.pos_rad >= 0 ? "+" : ""}${(st.pos_rad * RAD_TO_DEG).toFixed(1)}°`
-          : `${st.pos_rad >= 0 ? "+" : ""}${st.pos_rad.toFixed(2)} rad`;
-        return `
-          <div class="motor-card ${m.config.uid === this.selectedUid ? "selected" : ""}" data-uid="${escapeHtml(m.config.uid)}" style="--stripe:${stripe}">
+
+    const key = motors.map((m) => m.config.uid).join("|");
+    if (this.renderedMotorKey !== key) {
+      this.renderedMotorKey = key;
+      host.innerHTML = motors
+        .map(
+          (m) => `
+          <div class="motor-card" data-uid="${escapeHtml(m.config.uid)}">
             <div class="motor-card-row">
-              <div class="field-row"><span class="pulse-dot ${dotCls}"></span><strong>${escapeHtml(m.config.name)}</strong></div>
-              <span class="brand-badge" style="${brandStyle(m.config.brand, this.dark)}">${m.config.brand}</span>
+              <div class="field-row"><span class="pulse-dot" data-role="dot"></span><strong data-role="name">${escapeHtml(m.config.name)}</strong></div>
+              <span class="brand-badge" data-role="badge">${m.config.brand}</span>
             </div>
             <div class="motor-card-row">
-              <span class="muted-cap">${idTxt} · ${escapeHtml(st.state_text)} · ${Math.round(st.mos_temp_c)}℃</span>
-              <span class="mono" style="color:var(--primary-glow);font-weight:700">${posTxt}</span>
+              <span class="muted-cap" data-role="meta"></span>
+              <span class="mono" data-role="pos" style="color:var(--primary-glow);font-weight:700"></span>
             </div>
-          </div>`;
-      })
-      .join("");
-    host.querySelectorAll<HTMLElement>(".motor-card").forEach((card) => {
-      card.addEventListener("click", () => {
-        this.selectedUid = card.dataset.uid ?? null;
-        this.lastParamUid = null;
-        if (this.activePage === "params") {
-          this.rebuildParamTable(true);
-        }
+          </div>`,
+        )
+        .join("");
+      host.querySelectorAll<HTMLElement>(".motor-card").forEach((card) => {
+        card.addEventListener("click", () => {
+          this.selectedUid = card.dataset.uid ?? null;
+          this.lastParamUid = null;
+          if (this.activePage === "params") {
+            this.rebuildParamTable(true);
+          }
+        });
       });
-    });
+    }
+
+    // 增量原地刷新每个卡片的数值与状态，避免 30Hz 重建 DOM 导致点击丢失
+    for (const m of motors) {
+      const card = host.querySelector<HTMLElement>(`.motor-card[data-uid="${CSS.escape(m.config.uid)}"]`);
+      if (!card) continue;
+      const st = m.state;
+      const stripe = st.has_fault ? "#E5534B" : st.enabled ? "#4CC39A" : st.online ? "#669DF6" : "#64748B";
+      const dotCls = st.has_fault ? "pulse-dot fault" : st.enabled ? "pulse-dot active" : st.online ? "pulse-dot online" : "pulse-dot";
+      const idTxt = ["DJI", "LK", "BM"].includes(m.config.brand)
+        ? `#${m.config.tx_id}`
+        : `0x${m.config.tx_id.toString(16).toUpperCase()}`;
+      const posTxt = this.useDegRpm
+        ? `${st.pos_rad >= 0 ? "+" : ""}${(st.pos_rad * RAD_TO_DEG).toFixed(1)}°`
+        : `${st.pos_rad >= 0 ? "+" : ""}${st.pos_rad.toFixed(2)} rad`;
+
+      card.classList.toggle("selected", m.config.uid === this.selectedUid);
+      card.style.setProperty("--stripe", stripe);
+      const dot = card.querySelector<HTMLElement>('[data-role="dot"]');
+      if (dot && dot.className !== dotCls) dot.className = dotCls;
+      const badge = card.querySelector<HTMLElement>('[data-role="badge"]');
+      if (badge) badge.setAttribute("style", brandStyle(m.config.brand, this.dark));
+      const meta = card.querySelector<HTMLElement>('[data-role="meta"]');
+      const metaTxt = `${idTxt} · ${st.state_text} · ${Math.round(st.mos_temp_c)}℃`;
+      if (meta && meta.textContent !== metaTxt) meta.textContent = metaTxt;
+      const pos = card.querySelector<HTMLElement>('[data-role="pos"]');
+      if (pos && pos.textContent !== posTxt) pos.textContent = posTxt;
+    }
   }
 
   private renderFleetTable(motors: MotorSummary[]): void {
@@ -1337,7 +1705,8 @@ class StudioApp {
 
   private renderCanTable(frames: UiSnapshot["can_frames"]): void {
     const tbody = $("can-tbody");
-    const rows = [...frames].reverse();
+    const dirFilter = ($("can-dir-filter") as HTMLSelectElement).value;
+    const rows = [...frames].reverse().filter((f) => dirFilter === "ALL" || f.direction === dirFilter);
     tbody.innerHTML = rows
       .map((f) => {
         const idStr = f.is_ext

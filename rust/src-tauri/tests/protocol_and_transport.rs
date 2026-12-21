@@ -1,7 +1,7 @@
 //! 协议编解码、传输封包与仿真管理器集成测试（对齐 Python tests/test_protocols & test_transport）。
 
 use rm_motor_studio_lib::core::can_types::{
-    AdapterKind, CanFrame, ControlCommand, ControlMode, MotorState,
+    AdapterKind, CanFrame, ControlCommand, ControlMode, MotorState, WaveGenConfig, WaveShape,
 };
 use rm_motor_studio_lib::core::manager::MotorManager;
 use rm_motor_studio_lib::core::presets::make_config_from_preset;
@@ -207,6 +207,49 @@ fn test_manager_simulator_end_to_end() {
     thread::sleep(Duration::from_millis(50));
     for m in mgr.list_motors() {
         assert!(!m.streaming);
+        assert!(!m.wave_gen.enabled);
     }
     mgr.disconnect();
+}
+
+#[test]
+fn test_wave_generator_and_config_roundtrip() {
+    let sine = WaveGenConfig {
+        enabled: true,
+        shape: WaveShape::Sine,
+        mode: ControlMode::Position,
+        amplitude: 2.0,
+        offset: 0.5,
+        freq_hz: 1.0,
+    };
+    assert!((sine.evaluate(0.0) - 0.5).abs() < 1e-6);
+    assert!((sine.evaluate(0.25) - 2.5).abs() < 1e-6);
+    assert!((sine.evaluate(0.75) - (-1.5)).abs() < 1e-6);
+
+    let sq = WaveGenConfig { shape: WaveShape::Square, ..sine.clone() };
+    assert!((sq.evaluate(0.1) - 2.5).abs() < 1e-6);
+    assert!((sq.evaluate(0.6) - (-1.5)).abs() < 1e-6);
+
+    let tri = WaveGenConfig { shape: WaveShape::Triangle, ..sine };
+    assert!((tri.evaluate(0.25) - 2.5).abs() < 1e-6);
+    assert!((tri.evaluate(0.75) - (-1.5)).abs() < 1e-6);
+
+    let mgr = MotorManager::new();
+    let cfg = make_config_from_preset("dm_4310", "rig_1", Some("Arm #1"), Some(1), Some(0x11), None).unwrap();
+    mgr.add_motor(cfg.clone());
+    let exported = mgr.export_configs();
+    assert_eq!(exported.len(), 1);
+    mgr.remove_motor("rig_1");
+    assert_eq!(mgr.list_motors().len(), 0);
+    assert_eq!(mgr.import_configs(exported), 1);
+    assert_eq!(mgr.get_motor("rig_1").unwrap().config.name, "Arm #1");
+}
+
+#[test]
+fn test_semver_update_comparison() {
+    use rm_motor_studio_lib::updater::is_newer_version;
+    assert!(is_newer_version("0.6.0", "v0.6.1"));
+    assert!(is_newer_version("0.6.1", "0.7.0"));
+    assert!(!is_newer_version("0.6.1", "v0.6.1"));
+    assert!(!is_newer_version("0.6.1", "0.6.0"));
 }

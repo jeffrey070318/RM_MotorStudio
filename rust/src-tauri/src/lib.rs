@@ -2,11 +2,13 @@
 
 pub mod commands;
 pub mod core;
+pub mod updater;
 
 use commands::AppState;
 use tauri::{Manager, WindowEvent};
 
 pub fn run() {
+    updater::cleanup_old_binary();
     tauri::Builder::default()
         .manage(AppState::new())
         .on_window_event(|window, event| {
@@ -36,12 +38,20 @@ pub fn run() {
             commands::emergency_stop_all,
             commands::set_command,
             commands::stop_streaming,
+            commands::set_wave_gen,
+            commands::export_motors_config,
+            commands::import_motors_config,
             commands::clear_history,
             commands::read_all_params,
             commands::write_params_batch,
             commands::save_params_to_flash,
             commands::clear_frame_log,
             commands::send_raw_can,
+            commands::get_install_status,
+            commands::install_locally,
+            commands::uninstall_locally,
+            commands::check_for_updates,
+            commands::download_and_apply_update,
         ])
         .run(tauri::generate_context!())
         .expect("启动 RM Motor Studio Tauri 应用失败");

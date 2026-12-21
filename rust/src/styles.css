@@ -1,13 +1,13 @@
 :root,
 [data-theme="dark"] {
   --bg: #08090d;
-  --sidebar: #07080b;
+  --sidebar: rgba(7, 8, 11, 0.76);
   --content: #0a0c11;
-  --card: rgba(17, 20, 28, 0.9);
-  --card-elev: #151924;
-  --card-hover: #191e2b;
-  --card-selected: rgba(24, 36, 58, 0.92);
-  --well: #0c0e14;
+  --card: rgba(16, 20, 30, 0.76);
+  --card-elev: rgba(21, 26, 38, 0.8);
+  --card-hover: rgba(25, 30, 43, 0.86);
+  --card-selected: rgba(24, 36, 58, 0.86);
+  --well: rgba(12, 14, 20, 0.72);
   --border: rgba(218, 228, 255, 0.09);
   --border-strong: rgba(218, 228, 255, 0.18);
   --border-hex: #222736;
@@ -30,7 +30,7 @@
   --danger: #e5534b;
   --danger-bg: #2b1417;
   --danger-border: #8f2d30;
-  --plot-bg: #0b0e15;
+  --plot-bg: rgba(11, 14, 21, 0.78);
   --plot-axis: #7f899e;
   --plot-grid: rgba(127, 137, 158, 0.14);
   --curve-pos: #58c4f6;
@@ -40,13 +40,13 @@
 
 [data-theme="light"] {
   --bg: #e1e6ef;
-  --sidebar: #d7dee9;
+  --sidebar: rgba(215, 222, 233, 0.78);
   --content: #e1e6ef;
-  --card: rgba(239, 242, 247, 0.94);
-  --card-elev: #f2f5fa;
-  --card-hover: #e9eef6;
-  --card-selected: #dce7f8;
-  --well: #e4e9f2;
+  --card: rgba(239, 242, 247, 0.78);
+  --card-elev: rgba(242, 245, 250, 0.82);
+  --card-hover: rgba(233, 238, 246, 0.88);
+  --card-selected: rgba(220, 231, 248, 0.88);
+  --well: rgba(228, 233, 242, 0.74);
   --border: rgba(15, 23, 42, 0.12);
   --border-strong: rgba(15, 23, 42, 0.22);
   --border-hex: #c7d0df;
@@ -69,7 +69,7 @@
   --danger: #cc2b2b;
   --danger-bg: #f6dfdf;
   --danger-border: #df8b8b;
-  --plot-bg: #e8edf5;
+  --plot-bg: rgba(232, 237, 245, 0.8);
   --plot-axis: #55627a;
   --plot-grid: rgba(85, 98, 122, 0.18);
   --curve-pos: #1d5ad6;
@@ -97,6 +97,23 @@ body {
 
 .mono {
   font-family: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 定制极简深空滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(126, 134, 153, 0.28);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(102, 157, 246, 0.55);
 }
 
 #ambient-backdrop {
@@ -120,14 +137,14 @@ body {
 .nav-rail {
   width: 174px;
   flex-shrink: 0;
-  background: color-mix(in srgb, var(--sidebar) 90%, transparent);
+  background: var(--sidebar);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   padding: 12px 8px;
   gap: 4px;
   transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(7px);
 }
 
 .nav-rail.collapsed {
@@ -193,12 +210,33 @@ body {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 14px;
-  backdrop-filter: blur(10px);
-  transition: border-color 160ms, background 160ms;
+  backdrop-filter: blur(7px) saturate(135%);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: border-color 180ms ease, background-color 240ms ease, box-shadow 220ms ease;
+}
+
+.prism-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(102, 157, 246, 0.12),
+    transparent 65%
+  );
+  transition: opacity 220ms ease;
 }
 
 .prism-card:hover {
   border-color: var(--border-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.prism-card:hover::after {
+  opacity: 1;
 }
 
 /* 全宽顶栏（响应式折叠防遮挡） */
@@ -277,6 +315,7 @@ body {
 }
 
 .segment-bar {
+  position: relative;
   display: inline-flex;
   align-items: center;
   padding: 3px;
@@ -287,7 +326,25 @@ body {
   flex-shrink: 0;
 }
 
+.seg-thumb {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--pill-active-bg);
+  border: 1px solid var(--pill-active-border);
+  box-shadow: 0 2px 10px rgba(88, 196, 246, 0.18);
+  pointer-events: none;
+  transition:
+    transform 320ms cubic-bezier(0.34, 1.38, 0.64, 1),
+    width 320ms cubic-bezier(0.34, 1.38, 0.64, 1);
+  z-index: 0;
+}
+
 .seg-btn {
+  position: relative;
+  z-index: 1;
   height: 26px;
   padding: 0 11px;
   border-radius: 999px;
@@ -298,7 +355,7 @@ body {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 160ms;
+  transition: color 180ms ease;
 }
 
 .seg-btn:hover {
@@ -306,8 +363,6 @@ body {
 }
 
 .seg-btn.active {
-  background: var(--pill-active-bg);
-  border-color: var(--pill-active-border);
   color: var(--text);
 }
 
@@ -393,10 +448,16 @@ body {
 .pill-btn:hover {
   background: var(--pill-hover);
   border-color: var(--border-strong);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
 }
 
 .pill-btn:active {
-  transform: scale(0.96);
+  transform: scale(0.95) translateY(0);
+}
+
+.pill-btn.danger:hover {
+  box-shadow: 0 0 16px rgba(229, 83, 75, 0.35);
 }
 
 .pill-btn.sm {
@@ -489,6 +550,18 @@ body {
 
 .page.active {
   display: flex;
+  animation: fadeSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* 右侧设备与电机停靠栏 */
@@ -712,6 +785,7 @@ input:focus {
 
 .mode-pane.active {
   display: flex;
+  animation: fadeSlideIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ctrl-row {
@@ -865,6 +939,27 @@ tbody tr:hover {
 
 .modal-backdrop.open {
   display: flex;
+  animation: fadeOnly 160ms ease;
+}
+
+.modal-backdrop.open .modal-panel {
+  animation: modalPop 240ms cubic-bezier(0.34, 1.32, 0.64, 1);
+}
+
+@keyframes fadeOnly {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
 .modal-panel {
@@ -916,6 +1011,18 @@ tbody tr:hover {
   color: var(--text);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
   font-size: 12.5px;
+  animation: toastIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
 }
 
 .toast strong {

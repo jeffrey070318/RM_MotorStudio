@@ -4,9 +4,17 @@
 
 ## 环境前提
 
-- Rust 工具链（`rustc` / `cargo`，Windows 下使用 `x86_64-pc-windows-msvc`，建议将 `RUSTUP_HOME`、`CARGO_HOME` 放在 D 盘）
+- Rust 工具链（`rustc` / `cargo`，Windows 下支持 `msvc` 或 `gnu`，Linux 下使用默认 `x86_64-unknown-linux-gnu`）
 - Node.js >= 20
-- Windows 11 自带 WebView2 运行时
+- 运行时依赖：Windows 10/11 自带 WebView2；Ubuntu/Debian Linux 需安装：
+  ```bash
+  sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libudev-dev libusb-1.0-0-dev pkg-config
+  ```
+
+## 本地安装与在线更新（便携版并存）
+
+- 直接运行单文件即为**绿色便携版**；点击左下角「**安装 / 更新**」可将程序一键安装到用户目录（Windows：`%LOCALAPPDATA%\RM_MotorStudio\`；Linux：`~/.local/bin/rm-motor-studio` + `.desktop` 菜单入口），原便携版不受影响。
+- 在「**安装 / 更新**」弹窗中可直接检查 GitHub Releases 最新版本并一键下载覆盖重启。
 
 ## 开发与构建命令
 

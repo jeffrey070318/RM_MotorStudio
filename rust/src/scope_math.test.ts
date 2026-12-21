@@ -7,7 +7,9 @@ import {
   applyDoubleClickReset,
   applyWheelZoom,
   createDefaultViewport,
+  findNearestTimeIndex,
   fitViewportToData,
+  formatScopeCsv,
   hitTestZone,
 } from "./scope_math.ts";
 
@@ -89,4 +91,17 @@ test("连续极端滚轮缩放限制在安全上下限内", () => {
     applyWheelZoom(vp, "plot", 5, 0, 600, 0, false, false);
   }
   assert.ok(vp.xMax - vp.xMin <= SCOPE_MAX_X_SPAN * 1.01);
+});
+
+test("最近时间戳二分查找与 CSV 导出格式正确", () => {
+  const ts = [0.0, 0.5, 1.0, 2.0];
+  assert.equal(findNearestTimeIndex(ts, -1), 0);
+  assert.equal(findNearestTimeIndex(ts, 0.72), 1);
+  assert.equal(findNearestTimeIndex(ts, 0.78), 2);
+  assert.equal(findNearestTimeIndex(ts, 9.0), 3);
+
+  const csv = formatScopeCsv([0.1], [Math.PI], [2 * Math.PI], [1.5], true);
+  const rows = csv.trim().split("\n");
+  assert.equal(rows[0], "time_s,pos_deg,vel_rpm,torque_nm");
+  assert.equal(rows[1], "0.1000,180.0000,60.0000,1.5000");
 });

@@ -6,10 +6,13 @@ import type {
   AdapterKind,
   BootstrapData,
   ControlCommand,
+  InstallStatus,
   MotorConfig,
   ParamWriteEntry,
   SerialPortInfo,
   UiSnapshot,
+  UpdateCheckResult,
+  WaveGenConfig,
 } from "./types";
 
 export const api = {
@@ -51,6 +54,9 @@ export const api = {
   setCommand: (uid: string, cmd: ControlCommand, streaming: boolean, sendOnce: boolean) =>
     invoke<boolean>("set_command", { uid, cmd, streaming, sendOnce }),
   stopStreaming: (uid: string) => invoke<void>("stop_streaming", { uid }),
+  setWaveGen: (uid: string, cfg: WaveGenConfig) => invoke<boolean>("set_wave_gen", { uid, cfg }),
+  exportMotorsConfig: () => invoke<MotorConfig[]>("export_motors_config"),
+  importMotorsConfig: (configs: MotorConfig[]) => invoke<number>("import_motors_config", { configs }),
   clearHistory: (uid: string | null) => invoke<void>("clear_history", { uid }),
   readAllParams: (uid: string) => invoke<boolean>("read_all_params", { uid }),
   writeParamsBatch: (uid: string, entries: ParamWriteEntry[]) =>
@@ -59,4 +65,11 @@ export const api = {
   clearFrameLog: () => invoke<void>("clear_frame_log"),
   sendRawCan: (canId: number, data: number[], isExt: boolean) =>
     invoke<boolean>("send_raw_can", { canId, data, isExt }),
+  getInstallStatus: () => invoke<InstallStatus>("get_install_status"),
+  installLocally: (createDesktopShortcut: boolean) =>
+    invoke<string>("install_locally", { createDesktopShortcut }),
+  uninstallLocally: () => invoke<string>("uninstall_locally"),
+  checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
+  downloadAndApplyUpdate: (downloadUrl: string) =>
+    invoke<string>("download_and_apply_update", { downloadUrl }),
 };

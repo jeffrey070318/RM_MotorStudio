@@ -2,7 +2,7 @@
 
 use crate::core::can_types::{
     now_secs, AdapterKind, CanFrame, ControlCommand, ControlMode, MotorBrand, MotorConfig,
-    MotorState,
+    MotorState, WaveGenConfig,
 };
 use crate::core::presets::make_config_from_preset;
 use crate::core::protocols::{
@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HISTORY_CAP: usize = 600;
 const FRAME_LOG_CAP: usize = 500;
@@ -32,11 +32,14 @@ pub struct MotorRecord {
     pub state: MotorState,
     pub command: ControlCommand,
     pub streaming: bool,
+    pub wave_gen: WaveGenConfig,
+    pub wave_t0: f64,
     pub params: HashMap<u16, f64>,
     pub history_t: VecDeque<f64>,
     pub history_pos: VecDeque<f64>,
     pub history_vel: VecDeque<f64>,
     pub history_torque: VecDeque<f64>,
+    pub history_target: VecDeque<f64>,
 }
 
 impl MotorRecord {
@@ -46,11 +49,23 @@ impl MotorRecord {
             state: MotorState::default(),
             command: ControlCommand::default(),
             streaming: false,
+            wave_gen: WaveGenConfig::default(),
+            wave_t0: 0.0,
             params: HashMap::new(),
             history_t: VecDeque::with_capacity(HISTORY_CAP),
             history_pos: VecDeque::with_capacity(HISTORY_CAP),
             history_vel: VecDeque::with_capacity(HISTORY_CAP),
             history_torque: VecDeque::with_capacity(HISTORY_CAP),
+            history_target: VecDeque::with_capacity(HISTORY_CAP),
+        }
+    }
+
+    fn current_target_scalar(&self) -> f64 {
+        match self.command.mode {
+            ControlMode::Position | ControlMode::Mit | ControlMode::Pvt => self.command.target_pos_rad,
+            ControlMode::Velocity => self.command.target_vel_rad_s,
+            ControlMode::Torque => self.command.target_torque_nm,
+            ControlMode::Idle => self.state.pos_rad,
         }
     }
 
@@ -60,11 +75,13 @@ impl MotorRecord {
             self.history_pos.pop_front();
             self.history_vel.pop_front();
             self.history_torque.pop_front();
+            self.history_target.pop_front();
         }
         self.history_t.push_back(rel_t);
         self.history_pos.push_back(self.state.pos_rad);
         self.history_vel.push_back(self.state.vel_rad_s);
         self.history_torque.push_back(self.state.torque_nm);
+        self.history_target.push_back(self.current_target_scalar());
     }
 
     fn clear_history(&mut self) {
@@ -72,6 +89,7 @@ impl MotorRecord {
         self.history_pos.clear();
         self.history_vel.clear();
         self.history_torque.clear();
+        self.history_target.clear();
     }
 }
 
@@ -82,6 +100,7 @@ pub struct MotorSummary {
     pub state: MotorState,
     pub command: ControlCommand,
     pub streaming: bool,
+    pub wave_gen: WaveGenConfig,
     pub params: HashMap<u16, f64>,
 }
 
@@ -92,6 +111,8 @@ pub struct ScopeSeries {
     pub pos: Vec<f64>,
     pub vel: Vec<f64>,
     pub torque: Vec<f64>,
+    pub target: Vec<f64>,
+    pub target_mode: ControlMode,
 }
 
 /// 前端单次轮询获取的完整遥测快照。
@@ -421,9 +442,10 @@ impl MotorManager {
         let handle = thread::Builder::new()
             .name("motor-ctrl-loop".to_string())
             .spawn(move || {
+                let mut next_tick = Instant::now();
                 while !inner_tx.stop_tx.load(Ordering::Relaxed) {
                     let now = now_secs();
-                    let (period_ms, stream_uids, has_dji, has_bm) = {
+                    let (period, stream_uids, has_dji, has_bm) = {
                         let mut st = inner_tx.state.lock().unwrap();
                         let mut uids = Vec::new();
                         let mut dji = false;
@@ -433,6 +455,28 @@ impl MotorManager {
                                 rec.state.online = false;
                                 rec.state.state_text = "离线".to_string();
                             }
+                            // 实时信号发生器：按当前控制周期在 Rust 线程内零抖动求值
+                            if rec.wave_gen.enabled {
+                                let val = rec.wave_gen.evaluate((now - rec.wave_t0).max(0.0));
+                                rec.command.mode = rec.wave_gen.mode;
+                                match rec.wave_gen.mode {
+                                    ControlMode::Position => {
+                                        rec.command.target_pos_rad = val;
+                                        rec.command.kp = rec.command.kp.max(20.0);
+                                        rec.command.kd = rec.command.kd.max(1.5);
+                                        rec.command.vel_limit_rad_s = rec.command.vel_limit_rad_s.max(5.0);
+                                    }
+                                    ControlMode::Velocity => {
+                                        rec.command.target_vel_rad_s = val;
+                                        rec.command.kd = rec.command.kd.max(1.8);
+                                    }
+                                    ControlMode::Torque => {
+                                        rec.command.target_torque_nm = val;
+                                    }
+                                    _ => {}
+                                }
+                                rec.streaming = true;
+                            }
                             if rec.config.brand == MotorBrand::Dji {
                                 dji = true;
                             } else if rec.config.brand == MotorBrand::Bm {
@@ -441,7 +485,8 @@ impl MotorManager {
                                 uids.push(rec.config.uid.clone());
                             }
                         }
-                        ((1000.0 / st.tx_rate_hz).round().max(5.0) as u64, uids, dji, bm)
+                        let period_us = (1_000_000.0 / st.tx_rate_hz).round().max(5_000.0) as u64;
+                        (Duration::from_micros(period_us), uids, dji, bm)
                     };
 
                     for uid in stream_uids {
@@ -453,7 +498,14 @@ impl MotorManager {
                     if has_bm {
                         inner_tx.flush_bm_groups();
                     }
-                    thread::sleep(Duration::from_millis(period_ms));
+
+                    next_tick += period;
+                    let cur = Instant::now();
+                    if next_tick > cur {
+                        thread::sleep(next_tick - cur);
+                    } else {
+                        next_tick = cur;
+                    }
                 }
             })
             .map_err(|e| format!("启动控制发送线程失败：{}", e))?;
@@ -515,6 +567,7 @@ impl MotorManager {
                 state: r.state.clone(),
                 command: r.command.clone(),
                 streaming: r.streaming,
+                wave_gen: r.wave_gen.clone(),
                 params: r.params.clone(),
             })
             .collect()
@@ -526,6 +579,7 @@ impl MotorManager {
             state: r.state.clone(),
             command: r.command.clone(),
             streaming: r.streaming,
+            wave_gen: r.wave_gen.clone(),
             params: r.params.clone(),
         })
     }
@@ -584,6 +638,7 @@ impl MotorManager {
                 return false;
             };
             rec.streaming = false;
+            rec.wave_gen.enabled = false;
             rec.command.target_vel_rad_s = 0.0;
             rec.command.target_torque_nm = 0.0;
             let cfg = rec.config.clone();
@@ -704,7 +759,41 @@ impl MotorManager {
     pub fn stop_streaming(&self, uid: &str) {
         if let Some(rec) = self.inner.state.lock().unwrap().find_motor_mut(uid) {
             rec.streaming = false;
+            rec.wave_gen.enabled = false;
         }
+    }
+
+    pub fn set_wave_gen(&self, uid: &str, cfg: WaveGenConfig) -> bool {
+        let mut st = self.inner.state.lock().unwrap();
+        let Some(rec) = st.find_motor_mut(uid) else {
+            return false;
+        };
+        rec.wave_gen = cfg;
+        if rec.wave_gen.enabled {
+            rec.wave_t0 = now_secs();
+            rec.streaming = true;
+        }
+        true
+    }
+
+    pub fn export_configs(&self) -> Vec<MotorConfig> {
+        self.inner
+            .state
+            .lock()
+            .unwrap()
+            .motors
+            .iter()
+            .map(|r| r.config.clone())
+            .collect()
+    }
+
+    pub fn import_configs(&self, configs: Vec<MotorConfig>) -> usize {
+        let mut count = 0usize;
+        for cfg in configs {
+            self.add_motor(cfg);
+            count += 1;
+        }
+        count
     }
 
     pub fn emergency_stop_all(&self) {
@@ -713,6 +802,7 @@ impl MotorManager {
             let mut ids = Vec::with_capacity(st.motors.len());
             for rec in &mut st.motors {
                 rec.streaming = false;
+                rec.wave_gen.enabled = false;
                 rec.command.mode = ControlMode::Idle;
                 rec.command.target_vel_rad_s = 0.0;
                 rec.command.target_torque_nm = 0.0;
@@ -1002,6 +1092,7 @@ impl MotorManager {
                 state: r.state.clone(),
                 command: r.command.clone(),
                 streaming: r.streaming,
+                wave_gen: r.wave_gen.clone(),
                 params: r.params.clone(),
             })
             .collect();
@@ -1013,6 +1104,8 @@ impl MotorManager {
                 pos: r.history_pos.iter().copied().collect(),
                 vel: r.history_vel.iter().copied().collect(),
                 torque: r.history_torque.iter().copied().collect(),
+                target: r.history_target.iter().copied().collect(),
+                target_mode: r.command.mode,
             })
             .unwrap_or_default();
 

@@ -1,0 +1,72 @@
+name: Release Windows & Linux
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build frontend
+        working-directory: rust
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Test & build Windows binary
+        working-directory: rust/src-tauri
+        run: |
+          cargo test
+          cargo build --release
+      - name: Upload Windows asset to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          Copy-Item "rust/src-tauri/target/release/rm-motor-studio.exe" "RM_MotorStudio-$tag-rust-win64.exe"
+          gh release upload "$tag" "RM_MotorStudio-$tag-rust-win64.exe" --clobber
+
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux Tauri & USB/Serial deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libudev-dev libusb-1.0-0-dev pkg-config
+      - name: Build frontend
+        working-directory: rust
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Test & build Linux binary
+        working-directory: rust/src-tauri
+        run: |
+          cargo test
+          cargo build --release
+      - name: Upload Linux asset to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          cp rust/src-tauri/target/release/rm-motor-studio "RM_MotorStudio-${TAG}-rust-linux-x86_64"
+          chmod +x "RM_MotorStudio-${TAG}-rust-linux-x86_64"
+          gh release upload "$TAG" "RM_MotorStudio-${TAG}-rust-linux-x86_64" --clobber

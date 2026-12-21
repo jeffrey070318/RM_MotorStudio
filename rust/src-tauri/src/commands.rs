@@ -1,16 +1,17 @@
 //! Tauri v2 前后端 IPC 命令集（与 Python MainWindow 功能 1:1 对齐）。
 
 use crate::core::can_types::{
-    AdapterKind, CanFrame, ControlCommand, MotorBrand, MotorConfig, CAN_BAUDRATES,
+    AdapterKind, CanFrame, ControlCommand, MotorBrand, MotorConfig, WaveGenConfig, CAN_BAUDRATES,
 };
 use crate::core::manager::{MotorManager, UiSnapshot};
 use crate::core::presets::{all_presets, make_config_from_preset, MotorPreset};
 use crate::core::protocols::{dm_param_specs, robstride_param_specs, ParamSpec};
 use crate::core::transport::{list_serial_ports, SerialPortInfo};
+use crate::updater::{self, InstallStatus, UpdateCheckResult};
 use serde::{Deserialize, Serialize};
 use std::thread;
 use std::time::Duration;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 pub struct AppState {
     pub manager: MotorManager,
@@ -224,6 +225,21 @@ pub fn stop_streaming(state: State<'_, AppState>, uid: String) {
 }
 
 #[tauri::command]
+pub fn set_wave_gen(state: State<'_, AppState>, uid: String, cfg: WaveGenConfig) -> bool {
+    state.manager.set_wave_gen(&uid, cfg)
+}
+
+#[tauri::command]
+pub fn export_motors_config(state: State<'_, AppState>) -> Vec<MotorConfig> {
+    state.manager.export_configs()
+}
+
+#[tauri::command]
+pub fn import_motors_config(state: State<'_, AppState>, configs: Vec<MotorConfig>) -> usize {
+    state.manager.import_configs(configs)
+}
+
+#[tauri::command]
 pub fn clear_history(state: State<'_, AppState>, uid: Option<String>) {
     state.manager.clear_history(uid.as_deref());
 }
@@ -280,4 +296,31 @@ pub fn send_raw_can(
         return Err("经典 CAN 数据帧最多 8 字节".to_string());
     }
     Ok(state.manager.send_raw(CanFrame::tx(can_id, data, is_ext)))
+}
+
+#[tauri::command]
+pub fn get_install_status() -> Result<InstallStatus, String> {
+    updater::get_install_status()
+}
+
+#[tauri::command]
+pub fn install_locally(create_desktop_shortcut: bool) -> Result<String, String> {
+    updater::install_locally(create_desktop_shortcut)
+}
+
+#[tauri::command]
+pub fn uninstall_locally() -> Result<String, String> {
+    updater::uninstall_locally()
+}
+
+#[tauri::command]
+pub fn check_for_updates() -> Result<UpdateCheckResult, String> {
+    updater::check_for_updates()
+}
+
+#[tauri::command]
+pub fn download_and_apply_update(app: AppHandle, download_url: String) -> Result<String, String> {
+    let msg = updater::download_and_apply_update(&download_url)?;
+    app.exit(0);
+    Ok(msg)
 }

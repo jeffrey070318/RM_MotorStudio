@@ -247,6 +247,66 @@ impl Default for ControlCommand {
 
 pub const CAN_BAUDRATES: [u32; 4] = [1_000_000, 500_000, 250_000, 125_000];
 
+/// 内置实时信号发生器波形类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WaveShape {
+    #[default]
+    Sine,
+    Square,
+    Triangle,
+}
+
+/// 面向单电机的实时轨迹/激励信号发生器配置（由 Rust 控制线程定频求值）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WaveGenConfig {
+    pub enabled: bool,
+    pub shape: WaveShape,
+    /// 目标模式：Position / Velocity / Torque
+    pub mode: ControlMode,
+    /// 幅值（SI 单位：rad / rad·s⁻¹ / N·m）
+    pub amplitude: f64,
+    /// 偏置（SI 单位）
+    pub offset: f64,
+    /// 频率（Hz，范围 0.05..10.0）
+    pub freq_hz: f64,
+}
+
+impl Default for WaveGenConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            shape: WaveShape::Sine,
+            mode: ControlMode::Position,
+            amplitude: 0.5,
+            offset: 0.0,
+            freq_hz: 0.5,
+        }
+    }
+}
+
+impl WaveGenConfig {
+    /// 计算时刻 t（秒）对应的目标物理量。
+    pub fn evaluate(&self, t_sec: f64) -> f64 {
+        let freq = self.freq_hz.clamp(0.05, 10.0);
+        let phase = (t_sec * freq).rem_euclid(1.0);
+        let unit = match self.shape {
+            WaveShape::Sine => (phase * std::f64::consts::TAU).sin(),
+            WaveShape::Square => if phase < 0.5 { 1.0 } else { -1.0 },
+            WaveShape::Triangle => {
+                if phase < 0.25 {
+                    phase * 4.0
+                } else if phase < 0.75 {
+                    2.0 - phase * 4.0
+                } else {
+                    phase * 4.0 - 4.0
+                }
+            }
+        };
+        self.offset + self.amplitude * unit
+    }
+}
+
 /// 达妙 USB2CAN 波特率编码索引（默认 0 对应 1 Mbps）。
 pub fn dm_usb2can_baud_index(baudrate: u32) -> u8 {
     match baudrate {
