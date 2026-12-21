@@ -829,7 +829,7 @@ impl SimNodes {
     fn new() -> Self {
         let mut dm = HashMap::new();
         dm.insert(0x01, SimDmNode::new(0x01, 0x11, 12.5, 30.0, 10.0, 0.35));
-        dm.insert(0x02, SimDmNode::new(0x02, 0x12, 6.283, 45.0, 54.0, -0.52));
+        dm.insert(0x02, SimDmNode::new(0x02, 0x12, 12.5, 45.0, 54.0, -0.52));
         let mut dji = HashMap::new();
         dji.insert(
             1,

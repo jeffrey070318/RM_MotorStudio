@@ -510,7 +510,7 @@ class SimCanTransport(BaseCanTransport):
     def _reset_nodes(self) -> None:
         self._dm_nodes = {
             0x01: _SimDmNode(tx_id=0x01, rx_id=0x11, p_max=12.5, v_max=30.0, t_max=10.0, pos=0.35),
-            0x02: _SimDmNode(tx_id=0x02, rx_id=0x12, p_max=6.283, v_max=45.0, t_max=54.0, pos=-0.52),
+            0x02: _SimDmNode(tx_id=0x02, rx_id=0x12, p_max=12.5, v_max=45.0, t_max=54.0, pos=-0.52),
         }
         self._dji_nodes = {
             1: _SimDjiNode(motor_id=1, rx_id=0x201, pos_rad=0.6),
