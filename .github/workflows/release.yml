@@ -29,19 +29,26 @@ jobs:
           npm ci
           npm test
           npm run build
-      - name: Test & build Windows binary
+      - name: Run Rust tests
         working-directory: rust/src-tauri
-        run: |
-          cargo test
-          cargo build --release
-      - name: Upload Windows asset to Release
+        run: cargo test
+      - name: Build Windows portable EXE and NSIS setup installer
+        working-directory: rust
+        run: npm run tauri build -- --bundles nsis
+      - name: Upload Windows portable & setup assets to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $tag = "${{ inputs.tag || github.ref_name }}"
           if ($tag -like "v*") {
-            Copy-Item "rust/src-tauri/target/release/rm-motor-studio.exe" "RM_MotorStudio-$tag-rust-win64.exe"
-            gh release upload "$tag" "RM_MotorStudio-$tag-rust-win64.exe" --clobber
+            Copy-Item "rust/src-tauri/target/release/rm-motor-studio.exe" "RM_MotorStudio-$tag-win64-portable.exe"
+            $assets = @("RM_MotorStudio-$tag-win64-portable.exe")
+            $nsis = Get-ChildItem "rust/src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($nsis) {
+              Copy-Item $nsis.FullName "RM_MotorStudio-$tag-win64-setup.exe"
+              $assets += "RM_MotorStudio-$tag-win64-setup.exe"
+            }
+            gh release upload "$tag" @assets --clobber
           }
 
   build-linux:

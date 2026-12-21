@@ -209,9 +209,16 @@ fn pick_platform_asset(assets: &[GhAsset]) -> Option<&GhAsset> {
             .iter()
             .find(|a| {
                 let n = a.name.to_lowercase();
-                n.ends_with(".exe") && n.contains("rust")
+                n.ends_with(".exe") && !n.contains("setup") && (n.contains("portable") || n.contains("rust"))
             })
-            .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".exe")))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| {
+                        let n = a.name.to_lowercase();
+                        n.ends_with(".exe") && !n.contains("setup")
+                    })
+            })
     }
     #[cfg(target_os = "linux")]
     {
