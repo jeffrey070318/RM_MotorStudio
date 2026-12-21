@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_VERSION: &str = "0.6.3.1";
 const GITHUB_LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/jeffrey070318/RM_MotorStudio/releases/latest";
 
@@ -45,9 +45,9 @@ struct GhAsset {
     browser_download_url: String,
 }
 
-/// 比较语义化版本号（如 "0.6.1" vs "v0.6.0"），返回 latest > current。
+/// 比较 3/4 段版本号（如 "0.6.3.1" vs "v0.6.3"），返回 latest > current。
 pub fn is_newer_version(current: &str, latest: &str) -> bool {
-    let parse = |s: &str| -> (u32, u32, u32) {
+    let parse = |s: &str| -> (u32, u32, u32, u32) {
         let clean = s.trim().trim_start_matches(['v', 'V']);
         let mut parts = clean.split('.').map(|p| {
             p.chars()
@@ -57,6 +57,7 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
                 .unwrap_or(0)
         });
         (
+            parts.next().unwrap_or(0),
             parts.next().unwrap_or(0),
             parts.next().unwrap_or(0),
             parts.next().unwrap_or(0),

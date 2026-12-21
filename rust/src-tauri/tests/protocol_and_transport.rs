@@ -249,7 +249,9 @@ fn test_wave_generator_and_config_roundtrip() {
 fn test_semver_update_comparison() {
     use rm_motor_studio_lib::updater::is_newer_version;
     assert!(is_newer_version("0.6.0", "v0.6.1"));
-    assert!(is_newer_version("0.6.1", "0.7.0"));
-    assert!(!is_newer_version("0.6.1", "v0.6.1"));
-    assert!(!is_newer_version("0.6.1", "0.6.0"));
+    assert!(is_newer_version("0.6.3", "v0.6.3.1"));
+    assert!(is_newer_version("0.6.3.1", "v0.6.3.2"));
+    assert!(is_newer_version("0.6.3.9", "0.6.4"));
+    assert!(!is_newer_version("0.6.3.1", "v0.6.3.1"));
+    assert!(!is_newer_version("0.6.3.1", "0.6.3"));
 }

@@ -389,7 +389,11 @@ function buildShellHtml(): string {
             <input type="text" id="raw-tx-id" value="0x01" style="width:96px" class="mono"/>
             <label class="switch-label"><input type="checkbox" id="raw-tx-ext"/>扩展帧</label>
             <span class="muted-cap">数据</span>
-            <input type="text" id="raw-tx-data" value="FF FF FF FF FF FF FF FD" style="flex:1;min-width:180px" class="mono"/>
+            <input type="text" id="raw-tx-data" value="FF FF FF FF FF FF FF FD" style="flex:1;min-width:160px" class="mono"/>
+            <span class="muted-cap">周期</span>
+            <input type="number" id="raw-tx-period" value="100" min="10" max="10000" step="10" style="width:74px" class="mono" title="循环发送周期（毫秒）"/>
+            <span class="muted-cap">ms</span>
+            <button class="pill-btn sm" id="btn-raw-loop">↻ 循环发送</button>
             <button class="pill-btn primary" id="btn-raw-send">➤ 发送</button>
           </div>
           <div class="prism-card quick-card" style="padding:7px 14px">
@@ -397,8 +401,16 @@ function buildShellHtml(): string {
             <button class="pill-btn sm can-tpl" data-id="0x01" data-ext="0" data-hex="FF FF FF FF FF FF FF FC">达妙使能</button>
             <button class="pill-btn sm can-tpl" data-id="0x01" data-ext="0" data-hex="FF FF FF FF FF FF FF FD">达妙失能</button>
             <button class="pill-btn sm can-tpl" data-id="0x01" data-ext="0" data-hex="FF FF FF FF FF FF FF FE">达妙标零</button>
-            <button class="pill-btn sm can-tpl" data-id="0x0000FD7F" data-ext="1" data-hex="00 00 00 00 00 00 00 00">灵足 GET_ID</button>
-            <button class="pill-btn sm can-tpl" data-id="0x200" data-ext="0" data-hex="00 00 00 00 00 00 00 00">大疆零电流</button>
+            <button class="pill-btn sm can-tpl" data-id="0x01" data-ext="0" data-hex="FF FF FF FF FF FF FF FB">达妙清错</button>
+            <button class="pill-btn sm can-tpl" data-id="0x7FF" data-ext="0" data-hex="01 00 33 15 00 00 00 00">达妙读PMAX</button>
+            <button class="pill-btn sm can-tpl" data-id="0x0000FD7F" data-ext="1" data-hex="00 00 00 00 00 00 00 00">灵足GET_ID</button>
+            <button class="pill-btn sm can-tpl" data-id="0x0300FD7F" data-ext="1" data-hex="00 00 00 00 00 00 00 00">灵足使能</button>
+            <button class="pill-btn sm can-tpl" data-id="0x0400FD7F" data-ext="1" data-hex="00 00 00 00 00 00 00 00">灵足失能</button>
+            <button class="pill-btn sm can-tpl" data-id="0x0600FD7F" data-ext="1" data-hex="01 00 00 00 00 00 00 00">灵足设零</button>
+            <button class="pill-btn sm can-tpl" data-id="0x200" data-ext="0" data-hex="00 00 00 00 00 00 00 00">大疆0x200零电流</button>
+            <button class="pill-btn sm can-tpl" data-id="0x1FE" data-ext="0" data-hex="00 00 00 00 00 00 00 00">GM6020零电流</button>
+            <button class="pill-btn sm can-tpl" data-id="0x141" data-ext="0" data-hex="9C 00 00 00 00 00 00 00">瓴控读状态</button>
+            <button class="pill-btn sm can-tpl" data-id="0x105" data-ext="0" data-hex="09 09 09 09 09 09 09 09">本末全失能</button>
           </div>
         </section>
 
@@ -559,7 +571,7 @@ function buildShellHtml(): string {
   <!-- 可选本地安装与在线更新弹窗 -->
   <div class="modal-backdrop" id="modal-install">
     <div class="modal-panel" style="width:520px">
-      <strong style="font-size:16px">本地安装与在线更新 · v0.6.2</strong>
+      <strong style="font-size:16px">本地安装与在线更新 · v0.6.3.1</strong>
       <div id="install-status-box" style="padding:9px 12px;border-radius:10px;background:var(--well);border:1px solid var(--border);font-size:12px;line-height:1.65">
         正在读取本机安装状态...
       </div>
@@ -605,6 +617,8 @@ class StudioApp {
   private uiTick = 0;
   private syncingSlider = false;
   private polling = false;
+  private rawLoopTimer: number | null = null;
+  private rawLoopCount = 0;
   private pendingUpdateUrl: string | null = null;
   private readonly backdrop: AmbientBackdrop;
   private readonly scope: MotorScope;
@@ -905,6 +919,7 @@ class StudioApp {
     });
 
     const triggerEstop = async () => {
+      this.stopRawCanLoop();
       await api.emergencyStopAll();
       $("status-lbl").textContent = "急停已触发：已停止全部定时下发并向所有电机发送失能指令。";
       this.toast("急停已触发", "已停止所有下发并向全部电机发送失能指令", "warning");
@@ -966,6 +981,7 @@ class StudioApp {
 
     $("btn-connect").addEventListener("click", async () => {
       if (this.snapshot?.connected) {
+        this.stopRawCanLoop();
         await api.disconnectDevice();
         $("btn-connect").textContent = "▶ 连接设备";
         $("btn-connect").className = "pill-btn primary";
@@ -1382,31 +1398,59 @@ class StudioApp {
         ($("raw-tx-data") as HTMLInputElement).value = b.dataset.hex ?? "";
       });
     });
-    const sendRawFromInputs = async () => {
+    const sendRawFromInputs = async (): Promise<boolean> => {
       const idText = ($("raw-tx-id") as HTMLInputElement).value.trim();
       const hexText = ($("raw-tx-data") as HTMLInputElement).value.trim().replaceAll(/\s+/g, "");
       const isExt = ($("raw-tx-ext") as HTMLInputElement).checked;
       const canId = Number.parseInt(idText, 0);
       if (!Number.isFinite(canId) || hexText.length % 2 !== 0) {
         this.toast("报文格式错误", "请检查 CAN ID 与 HEX 数据格式", "error");
-        return;
+        return false;
       }
       const data: number[] = [];
       for (let i = 0; i < hexText.length; i += 2) {
         const b = Number.parseInt(hexText.slice(i, i + 2), 16);
         if (!Number.isFinite(b)) {
           this.toast("报文格式错误", "HEX 字节解析失败", "error");
-          return;
+          return false;
         }
         data.push(b);
       }
       try {
         await api.sendRawCan(canId, data, isExt);
+        return true;
       } catch (err) {
         this.toast("发送失败", String(err), "warning");
+        return false;
       }
     };
     $("btn-raw-send").addEventListener("click", () => void sendRawFromInputs());
+    $("btn-raw-loop").addEventListener("click", async () => {
+      if (this.rawLoopTimer !== null) {
+        this.stopRawCanLoop();
+        return;
+      }
+      const periodMs = Math.max(10, Math.min(10000, Number(($("raw-tx-period") as HTMLInputElement).value) || 100));
+      const ok = await sendRawFromInputs();
+      if (!ok) return;
+      this.rawLoopCount = 1;
+      const btn = $("btn-raw-loop");
+      btn.className = "pill-btn sm danger";
+      btn.textContent = `⏹ 停止 (${this.rawLoopCount})`;
+      this.rawLoopTimer = window.setInterval(async () => {
+        if (!this.snapshot?.connected) {
+          this.stopRawCanLoop();
+          return;
+        }
+        const sent = await sendRawFromInputs();
+        if (!sent) {
+          this.stopRawCanLoop();
+          return;
+        }
+        this.rawLoopCount += 1;
+        btn.textContent = `⏹ 停止 (${this.rawLoopCount})`;
+      }, periodMs);
+    });
     for (const id of ["raw-tx-id", "raw-tx-data"]) {
       $(id).addEventListener("keydown", (e) => {
         if (e.key === "Enter") {
@@ -1497,10 +1541,23 @@ class StudioApp {
     }
   }
 
+  private stopRawCanLoop(): void {
+    if (this.rawLoopTimer !== null) {
+      window.clearInterval(this.rawLoopTimer);
+      this.rawLoopTimer = null;
+    }
+    const btn = document.getElementById("btn-raw-loop");
+    if (btn) {
+      btn.className = "pill-btn sm";
+      btn.textContent = "↻ 循环发送";
+    }
+  }
+
   private renderSnapshot(snap: UiSnapshot): void {
     this.uiTick += 1;
     // 检测硬件热拔出或意外掉线，自动同步顶栏与连接按钮状态
     if (this.lastConnected && !snap.connected) {
+      this.stopRawCanLoop();
       $("btn-connect").textContent = "▶ 连接设备";
       $("btn-connect").className = "pill-btn primary";
       $("conn-badge").textContent = "未连接";
