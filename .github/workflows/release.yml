@@ -5,6 +5,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Target GitHub Release tag to upload assets to (e.g. v0.6.1)"
+        required: true
+        default: "v0.6.1"
 
 permissions:
   contents: write
@@ -30,13 +35,14 @@ jobs:
           cargo test
           cargo build --release
       - name: Upload Windows asset to Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = "${{ github.ref_name }}"
-          Copy-Item "rust/src-tauri/target/release/rm-motor-studio.exe" "RM_MotorStudio-$tag-rust-win64.exe"
-          gh release upload "$tag" "RM_MotorStudio-$tag-rust-win64.exe" --clobber
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          if ($tag -like "v*") {
+            Copy-Item "rust/src-tauri/target/release/rm-motor-studio.exe" "RM_MotorStudio-$tag-rust-win64.exe"
+            gh release upload "$tag" "RM_MotorStudio-$tag-rust-win64.exe" --clobber
+          }
 
   build-linux:
     runs-on: ubuntu-22.04
@@ -49,24 +55,37 @@ jobs:
       - name: Install Linux Tauri & USB/Serial deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libudev-dev libusb-1.0-0-dev pkg-config
-      - name: Build frontend
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libudev-dev libusb-1.0-0-dev pkg-config fuse libfuse2
+      - name: Build frontend & run tests
         working-directory: rust
         run: |
           npm ci
           npm test
           npm run build
-      - name: Test & build Linux binary
+      - name: Run Rust tests
         working-directory: rust/src-tauri
-        run: |
-          cargo test
-          cargo build --release
-      - name: Upload Linux asset to Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        run: cargo test
+      - name: Build Linux deb, AppImage, and portable binary
+        working-directory: rust
+        run: npm run tauri build -- --bundles deb,appimage
+      - name: Upload Linux deb, AppImage, and portable binary to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ github.ref_name }}"
-          cp rust/src-tauri/target/release/rm-motor-studio "RM_MotorStudio-${TAG}-rust-linux-x86_64"
-          chmod +x "RM_MotorStudio-${TAG}-rust-linux-x86_64"
-          gh release upload "$TAG" "RM_MotorStudio-${TAG}-rust-linux-x86_64" --clobber
+          TAG="${{ inputs.tag || github.ref_name }}"
+          if [[ "$TAG" == v* ]]; then
+            cp rust/src-tauri/target/release/rm-motor-studio "RM_MotorStudio-${TAG}-rust-linux-x86_64"
+            chmod +x "RM_MotorStudio-${TAG}-rust-linux-x86_64"
+            DEB_FILE=$(find rust/src-tauri/target/release/bundle/deb -name "*.deb" | head -n 1)
+            APPIMAGE_FILE=$(find rust/src-tauri/target/release/bundle/appimage -name "*.AppImage" | head -n 1)
+            ASSETS=("RM_MotorStudio-${TAG}-rust-linux-x86_64")
+            if [ -n "$DEB_FILE" ]; then
+              cp "$DEB_FILE" "RM_MotorStudio-${TAG}-linux-amd64.deb"
+              ASSETS+=("RM_MotorStudio-${TAG}-linux-amd64.deb")
+            fi
+            if [ -n "$APPIMAGE_FILE" ]; then
+              cp "$APPIMAGE_FILE" "RM_MotorStudio-${TAG}-linux-x86_64.AppImage"
+              ASSETS+=("RM_MotorStudio-${TAG}-linux-x86_64.AppImage")
+            fi
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          fi
