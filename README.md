@@ -26,7 +26,10 @@
 
 ### 方式一：直接运行发行包（Windows x64）
 
-从 GitHub Releases 下载最新 `RM_MotorStudio-v*-win64.zip`，解压后双击运行 `RM_MotorStudio.exe` 即可，无需安装 Python。
+- **Rust + Tauri v2 单文件版（推荐，约 3.5 MB）**：从 GitHub Releases 下载 `RM_MotorStudio-v*-rust-win64.exe`，双击直接运行，无需解压与 Python 环境（依赖 Windows 11 自带 WebView2）。
+- **Python + PySide6 便携版**：从 GitHub Releases 下载 `RM_MotorStudio-v*-win64.zip`，解压后双击运行 `RM_MotorStudio.exe`。
+
+源码与构建说明见根目录（Python 版）与 [rust/README.md](rust/README.md)（Rust + Tauri v2 版）。
 
 ### 方式二：源码运行（Python >= 3.11 + uv）
 
